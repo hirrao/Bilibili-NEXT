@@ -22,6 +22,10 @@ struct RootView: View {
   @State private var headerRefreshFrame = CGRect.zero
   @State private var searchFieldFrame = CGRect.zero
   @State private var searchPanelFrame = CGRect.zero
+  private var windowedPlayerControlsVisible: Bool? {
+    let player = store.liveFullscreen.isPresented ? store.liveFullscreen.presentation : store.fullscreen
+    return player.mode == .windowed ? player.controlsVisible : nil
+  }
   private var windowContent: some View {
     ZStack {
       if !store.isAnyFullscreen { GlassBackdrop() }
@@ -55,11 +59,11 @@ struct RootView: View {
         .accessibilityHidden(store.isAnyFullscreen)
       }
       if store.fullscreen.isPresented {
-        FullscreenPlayerContent(store: store, close: { store.fullscreen.close() }).ignoresSafeArea()
+        FullscreenPlayerContent(store: store).ignoresSafeArea()
       }
       #if os(macOS)
       if let model = store.liveFullscreen.model {
-        LiveFullscreenContent(model: model, canSend: store.account != nil) { store.liveFullscreen.close() }
+        LiveFullscreenContent(model: model, canSend: store.account != nil, presentation: store.liveFullscreen.presentation)
           .ignoresSafeArea()
       }
       #endif
@@ -96,6 +100,7 @@ struct RootView: View {
     .background {
       MainWindowChrome(toolbarControls: [headerLeadingFrame, searchFieldFrame, headerRefreshFrame],
         searchRegions: [searchFieldFrame, searchPanelFrame], searchActive: searchFocused,
+        windowedPlayerControlsVisible: windowedPlayerControlsVisible,
         dismissSearch: dismissSearch,
         windowInactive: { searchFocused = false; store.coverPreview.stop() }).frame(width: 0, height: 0)
     }
@@ -589,7 +594,7 @@ struct PlayerPage: View {
 
   private func playerColumn(viewportHeight: CGFloat, showsInlineRecommendations: Bool) -> some View {
     let p = store.playback
-    let compactPlaybackControls = displayedVideoWidth < 670
+    let compactPlaybackControls = displayedVideoWidth < 710
     return LazyVStack(alignment: .leading, spacing: AppMetrics.sectionSpacing) {
         PlaybackViewportLayout(viewportHeight: viewportHeight, fillsWidth: widePlaybackViewport) {
           Group {

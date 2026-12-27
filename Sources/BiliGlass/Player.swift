@@ -894,7 +894,7 @@ struct PlaybackResume {
 #if os(macOS)
 @MainActor final class NativeVideoView: NSView {
   let danmaku = DanmakuView(frame: .zero)
-  var toggleFullscreen: (() -> Void)?
+  var toggleFullscreen: ((PlayerFullscreenMode) -> Void)?
   var togglePlayback: (() -> Void)?
   var toggleDanmaku: (() -> Void)?
   var keyboardInteraction: (() -> Void)?
@@ -994,7 +994,7 @@ struct NativePlayer: NSViewRepresentable {
   var fullscreen = false
   var isInlineVisible = true
   var controlsScrollMiniPlayer = false
-  var toggleFullscreen: (() -> Void)?
+  var toggleFullscreen: ((PlayerFullscreenMode) -> Void)?
   var toggleDanmaku: (() -> Void)?
   var keyboardInteraction: (() -> Void)?
   class Coordinator {
@@ -1026,6 +1026,7 @@ struct NativePlayer: NSViewRepresentable {
   func updateNSView(_ view: NativeVideoView, context: Context) {
     view.toggleDanmaku = toggleDanmaku
     view.keyboardInteraction = keyboardInteraction
+    view.toggleFullscreen = toggleFullscreen
     let active = isInlineVisible && (!playback.isFullscreen || fullscreen)
     let wasActive = view.isPlaybackSurfaceActive
     // Hiding the first responder here makes AppKit rebuild SwiftUI's focus graph during layout.
@@ -1045,7 +1046,6 @@ struct NativePlayer: NSViewRepresentable {
     if videoLayer.player !== playback.player { videoLayer.player = playback.player }
     view.attachVideoLayer(videoLayer)
     playback.pictureInPicture.prepare()
-    view.toggleFullscreen = toggleFullscreen
     view.danmaku.topInset = fullscreen ? 76 : 12
     view.danmaku.bottomInset = fullscreen ? 100 : 12
     view.danmaku.player = playback.player

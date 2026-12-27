@@ -168,6 +168,30 @@ private final class LiveSendProtocol: URLProtocol, @unchecked Sendable {
     #expect(other.handedToFullscreen == false)
     other.stop()
   }
+  @Test func windowedFullscreenHandsBackTheSamePausedRoomExactlyOnce() {
+    _ = NSApplication.shared
+    let window = NSWindow(contentRect: NSRect(x: 30, y: 40, width: 1020, height: 720),
+      styleMask: .borderless, backing: .buffered, defer: false)
+    let frame = window.frame
+    let room = model()
+    defer { room.stop(); window.orderOut(nil) }
+    let item = AVPlayerItem(url: URL(fileURLWithPath: "/nonexistent/live.m3u8"))
+    room.player.replaceCurrentItem(with: item)
+    room.draft = "弹幕草稿"
+    let controller = LiveFullscreenController()
+    #expect(controller.open(model: room, window: window, mode: .windowed))
+    room.sheetDidDisappear()
+    #expect(controller.presentation.mode == .windowed)
+    #expect(controller.model === room)
+    controller.close()
+    #expect(controller.takeReturnedModel() === room)
+    #expect(controller.takeReturnedModel() == nil)
+    #expect(room.player.currentItem === item)
+    #expect(room.player.rate == 0)
+    #expect(room.draft == "弹幕草稿")
+    #expect(!room.handedToFullscreen)
+    #expect(window.frame == frame)
+  }
   @Test func escapeLeavesFullscreenAndTypingKeepsItsKeys() throws {
     _ = NSApplication.shared
     let window = LiveFullscreenKeyWindow(contentRect: NSRect(x: 0, y: 0, width: 320, height: 200),
@@ -177,6 +201,8 @@ private final class LiveSendProtocol: URLProtocol, @unchecked Sendable {
     var closed = 0, toggled = 0, volume = 0.0
     keys.onEscape = { closed += 1 }
     keys.onFullscreen = { closed += 1 }
+    var windowed = 0
+    keys.onWindowedFullscreen = { windowed += 1 }
     keys.onTogglePlayback = { toggled += 1 }
     keys.onVolume = { volume += $0 }
     func event(_ text: String, _ code: UInt16) throws -> NSEvent {
@@ -189,11 +215,14 @@ private final class LiveSendProtocol: URLProtocol, @unchecked Sendable {
     #expect(keys.handle(try event("\u{f700}", 126)))
     #expect(keys.handle(try event("\u{f701}", 125)))
     #expect(keys.handle(try event("f", 3)))
+    #expect(keys.handle(try event("w", 13)))
     #expect(closed == 2 && toggled == 1 && abs(volume) < 0.001)
     let text = NSTextView(frame: NSRect(x: 0, y: 0, width: 100, height: 20))
     window.contentView = text
     _ = window.makeFirstResponder(text)
     #expect(keys.handle(try event(" ", 49)) == false)
+    #expect(keys.handle(try event("w", 13)) == false)
+    #expect(windowed == 1)
     #expect(toggled == 1)
     #expect(keys.handle(try event("\u{1b}", 53)))
     #expect(closed == 3)

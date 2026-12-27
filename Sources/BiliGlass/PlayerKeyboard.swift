@@ -43,11 +43,16 @@ import AVKit
     }
     guard event.type == .keyDown, !editingText,
           event.modifierFlags.intersection([.command, .control, .option]).isEmpty else { return event }
-    if event.charactersIgnoringModifiers?.lowercased() == "f", let toggle = view.toggleFullscreen {
-      if !event.isARepeat { view.keyboardInteraction?(); cancelHeldKey(); toggle() }
+    let key = event.charactersIgnoringModifiers?.lowercased()
+    switch key {
+    case "f", "w":
+      guard let toggle = view.toggleFullscreen else { return event }
+      if !event.isARepeat {
+        view.keyboardInteraction?()
+        cancelHeldKey()
+        toggle(key == "w" ? .windowed : .system)
+      }
       return nil
-    }
-    switch event.charactersIgnoringModifiers?.lowercased() {
     case "[", "<":
       view.keyboardInteraction?()
       playback.setSpeed(Self.speedChoices.last(where: { $0 < playback.speed - 0.001 }) ?? Self.speedChoices[0])

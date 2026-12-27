@@ -41,7 +41,9 @@ final class AppLifecycle: NSObject, NSApplicationDelegate {
         CommandGroup(after: .toolbar) {
           Button("搜索") {
             store.searchFocus += 1
-          }.keyboardShortcut("f")
+          }.keyboardShortcut("f").disabled(store.isAnyFullscreen)
+          Button("切换窗口内全屏") { store.fullscreen.toggle(store: store, mode: .windowed) }
+            .keyboardShortcut("w", modifiers: [.command, .control]).disabled(!store.showPlayer)
           Button("切换全屏播放") { store.fullscreen.toggle(store: store) }
             .keyboardShortcut("f", modifiers: [.command, .control]).disabled(!store.showPlayer)
           Button("刷新") {

@@ -3,158 +3,34 @@ import AVKit
 import AppKit
 import SwiftUI
 
-/// One live room showing fullscreen on the main window. The sheet is dismissed
-/// first because an attached sheet cannot expand with its parent's full screen.
+/// The room sheet and the main window share one player across both fullscreen modes.
 @MainActor @Observable final class LiveFullscreenController {
-  private(set) var isPresented = false
+  let presentation = FullscreenPlayerController()
+  var isPresented: Bool { presentation.isPresented }
   private(set) var model: LiveRoomModel?
-  /// Handed back to the catalog page so the room sheet can be restored on exit.
   private(set) var returnedModel: LiveRoomModel?
-  @ObservationIgnored private var host: LiveFullscreenHost?
-  @ObservationIgnored private var observers: [NSObjectProtocol] = []
-  @ObservationIgnored private var enterTask: Task<Void, Never>?
-  @ObservationIgnored private var exitRequested = false
-  @ObservationIgnored private var ownsFullscreen = false
-  private enum Phase { case closed, waitingForSheet, entering, open, exiting }
-  @ObservationIgnored private var phase = Phase.closed
-  @ObservationIgnored let sheetPollInterval: Duration
-  @ObservationIgnored let entryTimeout: Duration
-  init(sheetPollInterval: Duration = .milliseconds(50), entryTimeout: Duration = .seconds(3)) {
-    self.sheetPollInterval = sheetPollInterval
-    self.entryTimeout = entryTimeout
-  }
-  /// Returns false when no window can host the fullscreen layer; the caller then
-  /// keeps the sheet open instead of leaving the room with nowhere to render.
+
   @discardableResult
-  func open(model: LiveRoomModel, window: NSWindow?) -> Bool {
-    guard phase == .closed else { return false }
-    let target = window?.sheetParent ?? window ?? NSApp?.keyWindow?.sheetParent ?? NSApp?.keyWindow
-    guard let host = LiveFullscreenHost(window: target) else { return false }
+  func open(model: LiveRoomModel, window: NSWindow?, mode: PlayerFullscreenMode = .system) -> Bool {
+    guard !isPresented, let source = window ?? NSApp?.keyWindow else { return false }
     returnedModel?.stop()
-    host.prepareBlack()
-    model.handedToFullscreen = true
-    self.host = host; self.model = model
     returnedModel = nil
-    exitRequested = false
-    ownsFullscreen = !host.isFullScreen
-    isPresented = true
-    observe(host)
-    phase = .waitingForSheet
-    enterTask = Task { @MainActor [weak self] in
-      guard let self else { return }
-      // Let the sheet's dismissal animation detach it before the window grows.
-      // Waiting matters even when the window is already fullscreen: the old
-      // sheet's onDisappear must not run after the room has been handed back.
-      let deadline = ContinuousClock.now.advanced(by: entryTimeout)
-      while host.isSheetPresented, !Task.isCancelled {
-        if ContinuousClock.now >= deadline {
-          finishExit(restoreModel: model)
-          return
-        }
-        try? await Task.sleep(for: sheetPollInterval)
-      }
-      guard !Task.isCancelled, phase == .waitingForSheet else { return }
-      if exitRequested || !ownsFullscreen {
-        phase = .open
-        if exitRequested { close() }
-        return
-      }
-      phase = .entering
-      host.toggleFullScreen()
-      try? await Task.sleep(for: entryTimeout)
-      guard !Task.isCancelled, phase == .entering else { return }
-      if host.isFullScreen {
-        phase = .open
-        if exitRequested { close() }
-      } else {
-        finishExit(restoreModel: model)
-      }
+    model.handedToFullscreen = true
+    self.model = model
+    presentation.present(in: source.sheetParent ?? source, mode: mode) { [weak self] windowClosing in
+      model.handedToFullscreen = false
+      if windowClosing { model.stop() } else { self?.returnedModel = model }
+      self?.model = nil
     }
     return true
   }
-  func close() {
-    guard isPresented else { return }
-    switch phase {
-    case .closed, .exiting: return
-    case .waitingForSheet, .entering:
-      exitRequested = true
-    case .open:
-      exitRequested = true
-      if ownsFullscreen, let host, host.isFullScreen {
-        phase = .exiting
-        host.toggleFullScreen()
-      } else {
-        finishExit(restoreModel: model)
-      }
-    }
-  }
+
+  func close() { presentation.close() }
+
   /// The catalog page consumes this once and re-presents the sheet.
   func takeReturnedModel() -> LiveRoomModel? {
     defer { returnedModel = nil }
     return returnedModel
-  }
-  private func observe(_ host: LiveFullscreenHost) {
-    observers.append(host.observe(NSWindow.didEnterFullScreenNotification) { [weak self] in
-      guard let self, phase == .entering || phase == .waitingForSheet else { return }
-      phase = .open
-      if exitRequested { close() }
-    })
-    observers.append(host.observe(NSWindow.willExitFullScreenNotification) { [weak self] in
-      if self?.phase == .open { self?.phase = .exiting }
-    })
-    observers.append(host.observe(NSWindow.didExitFullScreenNotification) { [weak self] in
-      guard let self, phase == .open || phase == .exiting else { return }
-      finishExit(restoreModel: model)
-    })
-    observers.append(host.observe(NSWindow.willCloseNotification) { [weak self] in
-      guard let self, isPresented else { return }
-      finishExit(restoreModel: model, stopPlayback: true)
-    })
-  }
-  private func finishExit(restoreModel: LiveRoomModel?, stopPlayback: Bool = false) {
-    enterTask?.cancel(); enterTask = nil
-    observers.forEach(NotificationCenter.default.removeObserver); observers.removeAll()
-    host?.restoreBackground()
-    if stopPlayback {
-      restoreModel?.handedToFullscreen = false
-      restoreModel?.stop()
-    } else if let restoreModel {
-      restoreModel.handedToFullscreen = false
-      returnedModel = restoreModel
-    }
-    model = nil; host = nil
-    isPresented = false; phase = .closed; exitRequested = false; ownsFullscreen = false
-  }
-  isolated deinit {
-    enterTask?.cancel()
-    observers.forEach(NotificationCenter.default.removeObserver)
-  }
-}
-
-/// Window surface the controller drives; tests use `init()` to avoid a real window.
-@MainActor final class LiveFullscreenHost {
-  private weak var window: NSWindow?
-  private var previousBackground: NSColor?
-  init?(window: NSWindow?) {
-    guard window != nil else { return nil }
-    self.window = window
-  }
-  var isFullScreen: Bool { window?.styleMask.contains(.fullScreen) == true }
-  var isSheetPresented: Bool { window?.attachedSheet != nil }
-  func prepareBlack() {
-    guard let window else { return }
-    previousBackground = window.backgroundColor
-    window.backgroundColor = .black
-  }
-  func restoreBackground() {
-    if let previousBackground { window?.backgroundColor = previousBackground }
-    previousBackground = nil
-  }
-  func toggleFullScreen() { window?.toggleFullScreen(nil) }
-  func observe(_ name: Notification.Name, action: @escaping @MainActor () -> Void) -> NSObjectProtocol {
-    NotificationCenter.default.addObserver(forName: name, object: window, queue: .main) { _ in
-      MainActor.assumeIsolated { action() }
-    }
   }
 }
 
@@ -209,10 +85,13 @@ final class LiveVideoView: NSView {
 struct LiveFullscreenContent: View {
   @Bindable var model: LiveRoomModel
   let canSend: Bool
-  let close: () -> Void
+  let presentation: FullscreenPlayerController
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @State private var keys = LiveRoomKeys()
-  @State private var visible = true
+  private var visible: Bool {
+    get { presentation.controlsVisible }
+    nonmutating set { presentation.controlsVisible = newValue }
+  }
   @State private var hoveringControls = false
   @State private var adjustingVolume = false
   @State private var lastInteraction = Date()
@@ -226,7 +105,8 @@ struct LiveFullscreenContent: View {
       if model.danmakuEnabled {
         LiveDanmakuOverlay(messages: model.messages).allowsHitTesting(false).ignoresSafeArea()
       }
-      LiveClickRegion(onInteraction: wake, onSingleClick: { model.togglePlayback() }, onDoubleClick: close)
+      LiveClickRegion(onInteraction: wake, onSingleClick: { model.togglePlayback() },
+        onDoubleClick: { presentation.toggle(.system) })
         .ignoresSafeArea()
       if model.loading {
         ProgressView("正在加载直播").padding(16).background(.regularMaterial, in: .rect(cornerRadius: 12))
@@ -244,24 +124,34 @@ struct LiveFullscreenContent: View {
             .appGlassEffect(.regular, in: .rect(cornerRadius: 16))
             .allowsHitTesting(false)
           Spacer(minLength: 0)
-          Button(action: close) { Image(systemName: "arrow.down.right.and.arrow.up.left") }
-            .buttonStyle(.pointerGlass).help("退出全屏").accessibilityLabel("退出直播全屏")
-            .accessibilityIdentifier("live-exit-fullscreen")
-            .padding(10).appGlassEffect(.regular, in: .rect(cornerRadius: 16))
+          HStack(spacing: 8) {
+            if presentation.mode == .windowed {
+              WindowedFullscreenButton(active: true) { presentation.close() }
+                .accessibilityIdentifier("live-exit-windowed-fullscreen")
+            }
+            Button { presentation.toggle(.system) } label: {
+              Image(systemName: presentation.mode == .system ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right")
+            }
+            .help(presentation.mode == .system ? "退出全屏 (F)" : "系统全屏 (F)")
+            .accessibilityLabel(presentation.mode == .system ? "退出直播全屏" : "直播全屏")
+            .accessibilityIdentifier(presentation.mode == .system ? "live-exit-fullscreen" : "live-enter-fullscreen")
+          }.buttonStyle(.pointerGlass).padding(10).appGlassEffect(.regular, in: .rect(cornerRadius: 16))
         }
         Spacer().allowsHitTesting(false)
         HStack(spacing: 10) { playbackButton; quality; danmakuToggle; composer; Spacer(); volume }
           .buttonStyle(.appGlassButton)
           .padding(12).appGlassEffect(.regular, in: .rect(cornerRadius: 16))
           .onHover { hoveringControls = $0; if $0 { wake() } }
-      }.padding(24).opacity(visible ? 1 : 0).allowsHitTesting(visible)
+      }.padding(.top, presentation.mode == .windowed ? AppLayout.mainHeaderHeight : 24)
+        .padding([.horizontal, .bottom], 24).opacity(visible ? 1 : 0).allowsHitTesting(visible)
         .animation(reduceMotion ? nil : .easeInOut(duration: 0.18), value: visible)
     }.environment(\.colorScheme, .dark).tint(biliPink)
       .onContinuousHover { phase in if case .active = phase { wake() } else { cursor.reveal() } }
       .background(LiveWindowReader { keys.window = $0 })
       .onAppear {
-        keys.onEscape = close
-        keys.onFullscreen = close
+        keys.onEscape = presentation.close
+        keys.onFullscreen = { presentation.toggle(.system) }
+        keys.onWindowedFullscreen = { presentation.toggle(.windowed) }
         keys.onTogglePlayback = { model.togglePlayback() }
         keys.onVolume = { model.adjustVolume(by: $0) }
         keys.onWake = wake
@@ -386,6 +276,7 @@ struct LiveClickRegion: NSViewRepresentable {
   var window: NSWindow?
   var onEscape: (() -> Void)?
   var onFullscreen: (() -> Void)?
+  var onWindowedFullscreen: (() -> Void)?
   var onTogglePlayback: (() -> Void)?
   var onVolume: ((Double) -> Void)?
   var onWake: (() -> Void)?
@@ -422,9 +313,15 @@ struct LiveClickRegion: NSViewRepresentable {
       onVolume?(event.keyCode == 126 ? 0.05 : -0.05)
       return true
     default:
-      guard event.charactersIgnoringModifiers?.lowercased() == "f", let onFullscreen else { return false }
+      let action: (() -> Void)?
+      switch event.charactersIgnoringModifiers?.lowercased() {
+      case "f": action = onFullscreen
+      case "w": action = onWindowedFullscreen
+      default: return false
+      }
+      guard let action else { return false }
       onWake?()
-      if !event.isARepeat { onFullscreen() }
+      if !event.isARepeat { action() }
       return true
     }
   }

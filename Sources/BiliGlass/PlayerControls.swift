@@ -116,14 +116,14 @@ struct InlinePlaybackSurface: View {
   var body: some View {
     @Bindable var dm = store.danmaku
     let playback = store.playback
-    let toggleFullscreen = { store.fullscreen.open(store: store) }
+    let toggleFullscreen = { (mode: PlayerFullscreenMode) in store.fullscreen.open(store: store, mode: mode) }
     ZStack {
       NativePlayer(playback: playback, items: dm.items, enabled: dm.enabled,
         isInlineVisible: isInlineVisible, controlsScrollMiniPlayer: controlsScrollMiniPlayer,
         toggleFullscreen: toggleFullscreen, toggleDanmaku: { dm.enabled.toggle() },
         keyboardInteraction: { lastKeyboardUse = .now; keyboardRecentlyUsed = true })
       if isInlineVisible {
-        VideoSurfaceClickTarget(playback: playback, toggleFullscreen: toggleFullscreen)
+        VideoSurfaceClickTarget(playback: playback, toggleFullscreen: { toggleFullscreen(.system) })
           .focusable(interactions: .activate)
           .accessibilityHint("按回车显示或隐藏播放控件")
           .onKeyPress(.return) {
@@ -228,10 +228,24 @@ struct PlaybackOptionsControls: View {
   }
 }
 
+struct WindowedFullscreenButton: View {
+  var active = false
+  let action: () -> Void
+
+  var body: some View {
+    let title = active ? "退出窗口内全屏" : "窗口内全屏"
+    Button(action: action) {
+      Image(systemName: active ? "macwindow" : "rectangle.inset.filled").frame(width: 14)
+    }
+    .help("\(title) (W)")
+    .accessibilityLabel(title)
+  }
+}
+
 struct PlayerControls<AdditionalControls: View>: View {
   let playback: Playback
-  var fullscreen = false
-  var toggleFullscreen: (() -> Void)?
+  var fullscreenMode: PlayerFullscreenMode?
+  let toggleFullscreen: (PlayerFullscreenMode) -> Void
   var extras: VideoExtras? = nil
   var onEditingChanged: ((Bool) -> Void)?
   var nextAction: (() -> Void)?
@@ -299,12 +313,13 @@ struct PlayerControls<AdditionalControls: View>: View {
               Slider(value: Binding(get: { Double(playback.volume) }, set: { playback.setVolume(Float($0)) }), in: 0...1)
                 .labelsHidden().accessibilityLabel("音量").frame(width: 150).padding(16)
             }
-          if let toggleFullscreen {
-            Button(action: toggleFullscreen) {
-              Image(systemName: fullscreen ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").frame(width: 14)
-            }.help(fullscreen ? "退出全屏" : "全屏播放")
-              .accessibilityLabel(fullscreen ? "退出全屏" : "全屏播放")
+          if fullscreenMode != .system {
+            WindowedFullscreenButton(active: fullscreenMode == .windowed) { toggleFullscreen(.windowed) }
           }
+          Button { toggleFullscreen(.system) } label: {
+            Image(systemName: fullscreenMode == .system ? "arrow.down.right.and.arrow.up.left" : "arrow.up.left.and.arrow.down.right").frame(width: 14)
+          }.help(fullscreenMode == .system ? "退出全屏 (F)" : "系统全屏 (F)")
+            .accessibilityLabel(fullscreenMode == .system ? "退出全屏" : "全屏播放")
         }.toolbarButtons()
       }.padding(.horizontal, 10).padding(.top, 5).padding(.bottom, 8)
         .background(.black.opacity(0.68), in: .rect(cornerRadius: AppLayout.itemRadius))

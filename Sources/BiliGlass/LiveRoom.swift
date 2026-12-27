@@ -484,6 +484,7 @@ struct CatalogLivePlayer: View {
       #else
       .background(LiveWindowReader { sheetWindow = $0; keys.window = $0 })
       .onAppear {
+        keys.onWindowedFullscreen = { enterFullscreen(.windowed) }
         keys.onTogglePlayback = { model.togglePlayback() }
         keys.onVolume = { model.adjustVolume(by: $0) }
         keys.install()
@@ -492,8 +493,8 @@ struct CatalogLivePlayer: View {
       #endif
   }
   #if os(macOS)
-  private func enterFullscreen() {
-    if store.liveFullscreen.open(model: model, window: sheetWindow) { dismiss() }
+  private func enterFullscreen(_ mode: PlayerFullscreenMode) {
+    if store.liveFullscreen.open(model: model, window: sheetWindow, mode: mode) { dismiss() }
   }
   #endif
   private var roomContent: some View {
@@ -550,7 +551,7 @@ struct CatalogLivePlayer: View {
       MobileLiveVideo(player: model.player)
       #else
       LiveVideoSurface(player: model.player)
-        .overlay { LiveClickRegion(onDoubleClick: enterFullscreen) }
+        .overlay { LiveClickRegion(onDoubleClick: { enterFullscreen(.system) }) }
       #endif
     }
       .overlay(alignment: .topTrailing) {
@@ -594,7 +595,10 @@ struct CatalogLivePlayer: View {
       .buttonStyle(.appGlassButton).moduleControl().fixedSize()
       .accessibilityIdentifier("live-enter-fullscreen")
     #else
-    Button(action: enterFullscreen) {
+    WindowedFullscreenButton { enterFullscreen(.windowed) }
+      .buttonStyle(.appGlassButton).moduleControl().fixedSize()
+      .accessibilityIdentifier("live-enter-windowed-fullscreen")
+    Button { enterFullscreen(.system) } label: {
       Image(systemName: "arrow.up.left.and.arrow.down.right").frame(width: 20, height: 20)
     }
       .buttonStyle(.appGlassButton).moduleControl().fixedSize()
